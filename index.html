@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purchase Order Suite – AP, AR, Forecast and RFQ Check</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--tx:#1b1f27;--mu:#667085;--bd:#e2e5ea;--ac:#2563eb;--gd:#16a34a;--wr:#d97706;--bad:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#11141a;--card:#1a1f28;--tx:#e8ebf0;--mu:#9aa3b2;--bd:#2c3340;--ac:#60a5fa;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1150px;margin:0 auto;padding:16px}h1{font-size:22px;margin:4px 0 10px}h2{font-size:16px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.kpis{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:14px}
+.kpi{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px}.kpi b{display:block;font-size:18px}.kpi span{color:var(--mu);font-size:12px}
+label{font-size:12px;color:var(--mu);display:block}
+input,select,textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:7px;font:inherit}
+.f{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:10px}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:560px}th,td{padding:6px;text-align:left;border-bottom:1px solid var(--bd);font-size:13px}th{color:var(--mu)}td.n,th.n{text-align:right}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;margin:2px}button.s{background:var(--mu)}button.g{background:transparent;color:var(--bad);padding:3px 7px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:14px}.tabs button{background:var(--card);color:var(--tx);border:1px solid var(--bd)}.tabs button.on{background:var(--ac);color:#fff}
+.tab{display:none}.tab.on{display:block}.ch{position:relative;height:260px}
+.b{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;color:#fff}.ok{background:var(--gd)}.wn{background:var(--wr)}.no{background:var(--bad)}
+.note{font-size:12px;color:var(--mu)}.rec{border-left:4px solid var(--ac);padding:8px 12px;margin:6px 0;background:var(--bg);border-radius:6px}
+#po{background:#fff;color:#111;padding:24px;font:14px/1.5 Georgia,serif;border:1px solid var(--bd)}#po table{min-width:0}#po th,#po td{color:#111;border:1px solid #ccc}
+@media print{body.pp main>*:not(#potab),#potab>*:not(#po),.tabs{display:none!important}body.pp #potab{display:block}#po{border:0}}
+</style></head><body><main>
+<h1>Purchase Order Suite</h1>
+<div class="tabs" id="tabs"></div>
+
+<section class="tab" id="t0"><div class="kpis" id="kp"></div>
+<div class="grid"><div class="card"><h2>Monthly payables vs receivables</h2><div class="ch"><canvas id="d1"></canvas></div></div>
+<div class="card"><h2>Outstanding ageing (as of today)</h2><div class="ch"><canvas id="d2"></canvas></div></div>
+<div class="card"><h2>Top parties by value</h2><div class="ch"><canvas id="d3"></canvas></div></div></div>
+<p><button id="smp" class="s">Load sample data</button><button id="clr" class="s">Clear all data</button><button id="xl">Download Excel</button></p></section>
+
+<section class="tab" id="t1"><div class="grid"><div class="card"><h2>Scan a receipt or invoice (image)</h2>
+<input type="file" id="fi" accept="image/*"><p class="note" id="ocrs">Choose a clear photo or scan (JPG/PNG). Text is read in your browser. Always check the fields before saving.</p>
+<img id="pv" alt="" style="max-width:100%;max-height:220px;display:none"><textarea id="raw" placeholder="Recognised text appears here. You can also paste invoice text and press Parse." style="min-height:110px"></textarea>
+<button id="prs">Parse text into form</button></div>
+<div class="card"><h2>Invoice details</h2><div class="f">
+<div><label>Type</label><select id="ty"><option value="AP">Payable (we owe)</option><option value="AR">Receivable (owed to us)</option></select></div>
+<div><label>Invoice number</label><input id="no"></div><div><label>Invoice date</label><input id="dt" type="date"></div><div><label>Due date</label><input id="du" type="date"></div>
+<div><label>Company name</label><input id="co"></div><div><label>GSTIN</label><input id="gs" maxlength="15" style="text-transform:uppercase"></div>
+<div><label>Taxable amount</label><input id="ba" type="number"></div><div><label>GST rate %</label><select id="gr"><option>0</option><option>5</option><option>12</option><option selected>18</option><option>28</option></select></div>
+<div><label>Already settled?</label><select id="pd"><option value="0">No</option><option value="1">Yes</option></select></div></div>
+<div id="iv" class="note"></div><button id="sv">Save invoice</button></div></div></section>
+
+<section class="tab" id="t2"><div class="card"><div class="f"><div><label>Search</label><input id="q" placeholder="company, GSTIN, invoice no"></div><div><label>Type</label><select id="qt"><option value="">All</option><option>AP</option><option>AR</option></select></div></div>
+<div class="wrap"><table id="lt"></table></div><p class="note">Unique ID = invoice number | invoice date | company | GSTIN. Duplicates are blocked.</p></div></section>
+
+<section class="tab" id="t3"><div class="card"><div class="f">
+<div><label>Group by</label><select id="pg"><option value="period">Period</option><option value="company">Company</option><option value="cross">Company × Period (pivot)</option></select></div>
+<div><label>Period</label><select id="pp"><option value="q">Quarterly</option><option value="h">Half-yearly</option><option value="y">Full year (FY)</option><option value="m">Monthly</option></select></div>
+<div><label>Date basis</label><select id="pb"><option value="date">Invoice date</option><option value="due">Due date</option></select></div>
+<div><label>Status</label><select id="ps"><option value="">All</option><option value="u">Unpaid only</option></select></div>
+<div><label>Pivot measure</label><select id="pm"><option value="AP">Payable</option><option value="AR">Receivable</option><option value="NET">Net (AR − AP)</option></select></div></div>
+<div class="ch"><canvas id="p1"></canvas></div><div class="wrap" id="pt"></div>
+<p class="note">Financial year runs April to March (Q1 = Apr–Jun). Use “Due date” with “Unpaid only” to see amounts to be paid and received by quarter, half-year and year.</p></div></section>
+
+<section class="tab" id="t4"><div class="card"><h2>Forecast (trend of your invoice history)</h2><div class="ch"><canvas id="f1"></canvas></div><div class="wrap" id="ft"></div>
+<p class="note" id="fn"></p></div></section>
+
+<section class="tab" id="t5"><div class="card"><h2>Check a company that sent an RFQ or proposal</h2><div class="f">
+<div><label>Company name</label><input id="rc"></div><div><label>GSTIN</label><input id="rg" maxlength="15" style="text-transform:uppercase"></div><div><label>PAN (optional)</label><input id="rp" maxlength="10" style="text-transform:uppercase"></div>
+<div><label>Email</label><input id="re"></div><div><label>Phone</label><input id="rh"></div><div><label>Quoted amount</label><input id="ra" type="number"></div></div>
+<button id="rk">Run checks</button> <a href="https://services.gst.gov.in/services/searchtp" target="_blank" rel="noopener"><button class="s">Verify on official GST portal</button></a>
+<div id="ro" style="margin-top:12px"></div>
+<p class="note">These checks run offline: they test the GSTIN format, state code, PAN structure and checksum, plus your own ledger history. They cannot confirm a registration is active. Only the government GST portal can do that, so always verify there before paying an advance.</p></div></section>
+
+<section class="tab" id="potab"><div class="card"><h2>Create purchase order</h2><div class="f">
+<div><label>PO number</label><input id="on"></div><div><label>PO date</label><input id="od" type="date"></div><div><label>Vendor</label><input id="ov" list="vl"><datalist id="vl"></datalist></div>
+<div><label>Vendor GSTIN</label><input id="og" maxlength="15" style="text-transform:uppercase"></div><div><label>Your company</label><input id="oc" value="Your Company Pvt Ltd"></div><div><label>Delivery address / terms</label><input id="ot" value="Delivery within 15 days. Payment 30 days from invoice."></div></div>
+<div class="wrap"><table id="oi"></table></div><button id="oa" class="s">+ Line</button><button id="opr">Print purchase order</button><button id="osv" class="s">Record as payable</button></div>
+<div id="po"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),inr=n=>"₹"+Math.round(n).toLocaleString("en-IN");
+let D=[];try{D=JSON.parse(localStorage.getItem("po_inv"))||[]}catch(e){}
+const save=()=>{try{localStorage.setItem("po_inv",JSON.stringify(D))}catch(e){}};
+const tot=x=>x.base*(1+x.rate/100),gstAmt=x=>x.base*x.rate/100,key=x=>[x.no,x.date,x.company,x.gstin].map(s=>String(s).trim().toUpperCase()).join("|");
+const TD=new Date().toISOString().slice(0,10),p2=n=>String(n).padStart(2,"0");
+// GSTIN
+const AL="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",ST={"01":"Jammu & Kashmir","02":"Himachal Pradesh","03":"Punjab","04":"Chandigarh","05":"Uttarakhand","06":"Haryana","07":"Delhi","08":"Rajasthan","09":"Uttar Pradesh","10":"Bihar","11":"Sikkim","12":"Arunachal Pradesh","13":"Nagaland","14":"Manipur","15":"Mizoram","16":"Tripura","17":"Meghalaya","18":"Assam","19":"West Bengal","20":"Jharkhand","21":"Odisha","22":"Chhattisgarh","23":"Madhya Pradesh","24":"Gujarat","26":"Dadra & Nagar Haveli and Daman & Diu","27":"Maharashtra","29":"Karnataka","30":"Goa","31":"Lakshadweep","32":"Kerala","33":"Tamil Nadu","34":"Puducherry","35":"Andaman & Nicobar","36":"Telangana","37":"Andhra Pradesh","38":"Ladakh"};
+const ET={P:"Individual",C:"Company",F:"Firm / LLP",H:"HUF",A:"Association of persons",B:"Body of individuals",G:"Government",J:"Artificial juridical person",L:"Local authority",T:"Trust"};
+function chk(s){let t=0;for(let i=0;i<14;i++){const p=AL.indexOf(s[i])*(i%2?2:1);t+=Math.floor(p/36)+p%36}return AL[(36-t%36)%36]}
+const gstOk=g=>/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)&&chk(g)==g[14];
+function gen(st,pan){const b=st+pan+"1Z";return b+chk(b)}
+// tabs
+const TN=["Dashboard","Scan / add invoice","Ledger","Pivot and comparison","Forecast","RFQ genuineness check","Purchase order"];
+TN.forEach((n,i)=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>tab(i);$("tabs").appendChild(b)});
+function tab(i){[...$("tabs").children].forEach((b,k)=>b.classList.toggle("on",k==i));document.querySelectorAll(".tab").forEach((t,k)=>t.classList.toggle("on",k==i));[dash,()=>{},ledger,pivot,fcast,()=>{},poR][i]()}
+function per(iso,g){const d=new Date(iso),m=d.getMonth(),y=d.getFullYear(),fy=m>=3?y:y-1,L="FY"+fy+"-"+p2((fy+1)%100),k=(m+9)%12;
+return g=="m"?iso.slice(0,7):g=="q"?L+" Q"+(Math.floor(k/3)+1):g=="h"?L+(k<6?" H1":" H2"):L}
+const ch={};Chart.defaults.animation=false;
+function mk(id,c){if(ch[id])ch[id].destroy();Chart.defaults.color=getComputedStyle(document.body).color;Chart.defaults.borderColor="rgba(128,128,128,.25)";ch[id]=new Chart($(id),c)}
+const O={responsive:true,maintainAspectRatio:false},COL=["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2","#db2777","#65a30d"];
+const sm=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+function dash(){const ap=D.filter(x=>x.type=="AP"),ar=D.filter(x=>x.type=="AR"),un=a=>a.filter(x=>!x.paid),od=a=>un(a).filter(x=>x.due<TD),gi=sm(ap,gstAmt),go=sm(ar,gstAmt);
+$("kp").innerHTML=[["To pay (outstanding)",inr(sm(un(ap),tot))],["To receive (outstanding)",inr(sm(un(ar),tot))],["Net position",inr(sm(un(ar),tot)-sm(un(ap),tot))],["Overdue payables",inr(sm(od(ap),tot))],["Overdue receivables",inr(sm(od(ar),tot))],["GST input credit",inr(gi)],["GST output liability",inr(go)],["Net GST payable",inr(go-gi)],["Invoices",D.length]].map(k=>`<div class="kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join("");
+const M=[...new Set(D.map(x=>x.date.slice(0,7)))].sort();
+mk("d1",{type:"bar",data:{labels:M,datasets:[{label:"Payable",data:M.map(m=>sm(ap.filter(x=>x.date.slice(0,7)==m),tot)),backgroundColor:"#dc2626"},{label:"Receivable",data:M.map(m=>sm(ar.filter(x=>x.date.slice(0,7)==m),tot)),backgroundColor:"#16a34a"}]},options:O});
+const B=["Not due","1–30 days","31–60 days","61–90 days","90+ days"],bk=x=>{const d=(new Date(TD)-new Date(x.due))/864e5;return d<=0?0:d<=30?1:d<=60?2:d<=90?3:4},ag=a=>B.map((_,i)=>sm(un(a).filter(x=>bk(x)==i),tot));
+mk("d2",{type:"bar",data:{labels:B,datasets:[{label:"Payable",data:ag(ap),backgroundColor:"#dc2626"},{label:"Receivable",data:ag(ar),backgroundColor:"#16a34a"}]},options:O});
+const c={};D.forEach(x=>c[x.company]=(c[x.company]||0)+tot(x));const tp=Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,8);
+mk("d3",{type:"doughnut",data:{labels:tp.map(x=>x[0]),datasets:[{data:tp.map(x=>Math.round(x[1])),backgroundColor:COL}]},options:O})}
+// scan
+$("fi").onchange=async e=>{const f=e.target.files[0];if(!f)return;$("pv").src=URL.createObjectURL(f);$("pv").style.display="block";
+if(typeof Tesseract=="undefined"){$("ocrs").textContent="The OCR library could not load (check internet). Paste text or type the details.";return}
+try{const r=await Tesseract.recognize(f,"eng",{logger:m=>{if(m.status=="recognizing text")$("ocrs").textContent="Reading… "+Math.round(m.progress*100)+"%"}});$("raw").value=r.data.text;$("ocrs").textContent="Done. Check the fields below before saving.";parse()}catch(x){$("ocrs").textContent="Could not read the image: "+x.message}};
+const MO={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+function parse(){const t=$("raw").value,L=t.split(/\n/).map(s=>s.trim()).filter(Boolean);
+const g=t.toUpperCase().match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/);if(g)$("gs").value=g[0];
+const n=t.match(/(?:invoice|inv|bill)\s*(?:no|number|#)?\s*[:.\-#]*\s*([A-Z0-9][A-Z0-9\/\-]{2,})/i);if(n)$("no").value=n[1];
+let d=t.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/),iso="";if(d){let y=+d[3];if(y<100)y+=2000;iso=y+"-"+p2(d[2])+"-"+p2(d[1])}else{d=t.match(/\b(\d{1,2})\s*([A-Za-z]{3})[a-z]*[ ,.\-]*(\d{4})\b/);if(d&&MO[d[2].toLowerCase()])iso=d[3]+"-"+p2(MO[d[2].toLowerCase()])+"-"+p2(d[1])}if(iso)$("dt").value=iso;
+const a=[...t.matchAll(/(?:grand\s*total|total\s*amount|amount\s*due|net\s*payable|total)[^\d\n]*([\d,]+(?:\.\d+)?)/gi)].map(m=>+m[1].replace(/,/g,"")).filter(x=>x>0);
+if(a.length){const T=Math.max(...a);$("ba").value=(T/(1+ +$("gr").value/100)).toFixed(2)}
+const c=L.find(l=>/[A-Za-z]{3}/.test(l)&&!/invoice|bill|receipt|gstin|date/i.test(l));if(c&&!$("co").value)$("co").value=c;
+if($("dt").value&&!$("du").value){const x=new Date($("dt").value);x.setDate(x.getDate()+30);$("du").value=x.toISOString().slice(0,10)}vcheck()}
+$("prs").onclick=parse;
+function vcheck(){const g=$("gs").value.toUpperCase();$("iv").innerHTML=g?(gstOk(g)?'<span class="b ok">GSTIN valid</span> '+(ST[g.slice(0,2)]||""):'<span class="b no">GSTIN invalid or mistyped</span>'):""}
+$("gs").oninput=vcheck;
+$("sv").onclick=()=>{const x={type:$("ty").value,no:$("no").value.trim(),date:$("dt").value,due:$("du").value||$("dt").value,company:$("co").value.trim(),gstin:$("gs").value.trim().toUpperCase(),base:+$("ba").value,rate:+$("gr").value,paid:$("pd").value=="1"};
+if(!x.no||!x.date||!x.company||!x.gstin||!(x.base>0))return alert("Invoice number, date, company, GSTIN and amount are required.");
+if(D.some(y=>key(y)==key(x)))return alert("Duplicate: this invoice number, date, company and GSTIN already exist.");
+if(!gstOk(x.gstin)&&!confirm("The GSTIN looks invalid. Save anyway?"))return;
+x.id=key(x);D.push(x);save();["no","dt","du","co","gs","ba","raw"].forEach(i=>$(i).value="");$("iv").innerHTML='<span class="b ok">Saved</span>'};
+// ledger
+function ledger(){const q=$("q").value.toLowerCase(),t=$("qt").value,R=D.filter(x=>(!t||x.type==t)&&(x.id+x.company).toLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date));
+$("lt").innerHTML="<tr><th>Type</th><th>Invoice no</th><th>Date</th><th>Company</th><th>GSTIN</th><th class='n'>Total</th><th>Due</th><th>Status</th><th></th></tr>"+R.map(x=>{const i=D.indexOf(x),od=!x.paid&&x.due<TD;return`<tr><td>${x.type}</td><td>${x.no}</td><td>${x.date}</td><td>${x.company}</td><td>${x.gstin}${gstOk(x.gstin)?"":' <span class="b no">!</span>'}</td><td class="n">${inr(tot(x))}</td><td>${x.due}</td><td><span class="b ${x.paid?"ok":od?"no":"wn"}">${x.paid?"Settled":od?"Overdue":"Open"}</span></td><td><button class="s" data-t="${i}">Toggle</button><button class="g" data-d="${i}">✕</button></td></tr>`}).join("")}
+$("lt").onclick=e=>{const t=e.target.dataset;if(t.t!=null)D[t.t].paid=!D[t.t].paid;else if(t.d!=null)D.splice(t.d,1);else return;save();ledger()};$("q").oninput=$("qt").onchange=ledger;
+// pivot
+function pivot(){const g=$("pg").value,p=$("pp").value,b=$("pb").value,u=$("ps").value=="u",m=$("pm").value,R=D.filter(x=>!u||!x.paid),sg=x=>x.type=="AP"?-1:1;
+if(g=="cross"){const cs=[...new Set(R.map(x=>x.company))].sort(),ps=[...new Set(R.map(x=>per(x[b],p)))].sort();
+const v=(c,q)=>R.filter(x=>x.company==c&&per(x[b],p)==q&&(m=="NET"||x.type==m)).reduce((t,x)=>t+(m=="NET"?sg(x):1)*tot(x),0);
+$("pt").innerHTML="<table><tr><th>Company</th>"+ps.map(x=>`<th class='n'>${x}</th>`).join("")+"<th class='n'>Total</th></tr>"+cs.map(c=>"<tr><td>"+c+"</td>"+ps.map(q=>`<td class='n'>${inr(v(c,q))}</td>`).join("")+`<td class='n'><b>${inr(ps.reduce((t,q)=>t+v(c,q),0))}</b></td></tr>`).join("")+"<tr><th>Total</th>"+ps.map(q=>`<th class='n'>${inr(cs.reduce((t,c)=>t+v(c,q),0))}</th>`).join("")+"<th></th></tr></table>";
+mk("p1",{type:"bar",data:{labels:ps,datasets:cs.map((c,i)=>({label:c,data:ps.map(q=>Math.round(v(c,q))),backgroundColor:COL[i%8]}))},options:{...O,scales:{x:{stacked:true},y:{stacked:true}}}});return}
+const G={};R.forEach(x=>{const k=g=="period"?per(x[b],p):x.company,o=G[k]||(G[k]={AP:0,AR:0,pa:0,ra:0});o[x.type]+=tot(x);if(x.paid)o[x.type=="AP"?"pa":"ra"]+=tot(x)});
+const K=Object.keys(G).sort();let pv=null;
+$("pt").innerHTML="<table><tr><th>"+(g=="period"?"Period":"Company")+"</th><th class='n'>Payable</th><th class='n'>Receivable</th><th class='n'>Net (AR − AP)</th><th class='n'>Paid out</th><th class='n'>Received</th><th class='n'>Still to pay</th><th class='n'>Still to receive</th>"+(g=="period"?"<th class='n'>AP Δ%</th><th class='n'>AR Δ%</th>":"")+"</tr>"+K.map(k=>{const o=G[k],d=(a,c)=>c?((a-c)/c*100).toFixed(1)+"%":"–",r=`<tr><td>${k}</td><td class='n'>${inr(o.AP)}</td><td class='n'>${inr(o.AR)}</td><td class='n'>${inr(o.AR-o.AP)}</td><td class='n'>${inr(o.pa)}</td><td class='n'>${inr(o.ra)}</td><td class='n'>${inr(o.AP-o.pa)}</td><td class='n'>${inr(o.AR-o.ra)}</td>${g=="period"?`<td class='n'>${pv?d(o.AP,pv.AP):"–"}</td><td class='n'>${pv?d(o.AR,pv.AR):"–"}</td>`:""}</tr>`;pv=o;return r}).join("")+"</table>";
+mk("p1",{data:{labels:K,datasets:[{type:"bar",label:"Payable",data:K.map(k=>Math.round(G[k].AP)),backgroundColor:"#dc2626"},{type:"bar",label:"Receivable",data:K.map(k=>Math.round(G[k].AR)),backgroundColor:"#16a34a"},{type:"line",label:"Net",data:K.map(k=>Math.round(G[k].AR-G[k].AP)),borderColor:"#2563eb"}]},options:O})}
+["pg","pp","pb","ps","pm"].forEach(i=>$(i).onchange=pivot);
+// forecast
+function months(t){const M={};D.filter(x=>x.type==t).forEach(x=>{const k=x.date.slice(0,7);M[k]=(M[k]||0)+tot(x)});return M}
+function reg(v){const n=v.length,mx=(n-1)/2,my=v.reduce((a,b)=>a+b,0)/n;let sx=0,sy=0;v.forEach((y,i)=>{sx+=(i-mx)*(y-my);sy+=(i-mx)**2});const b=sy?sx/sy:0,a=my-b*mx;return{a,b,sd:Math.sqrt(v.reduce((t,y,i)=>t+(y-a-b*i)**2,0)/Math.max(1,n-2))}}
+function fcast(){const MA=months("AP"),MR=months("AR"),ks=[...new Set(Object.keys(MA).concat(Object.keys(MR)))].sort();
+if(ks.length<6){$("ft").innerHTML="<p>Add at least 6 months of invoices (or load sample data) to forecast.</p>";return}
+const all=[];let [y,m]=ks[0].split("-").map(Number);for(;;){const s=y+"-"+p2(m);all.push(s);if(s==ks[ks.length-1])break;if(++m>12){m=1;y++}}
+const a=all.map(k=>MA[k]||0),r=all.map(k=>MR[k]||0),n=Math.min(12,all.length),fa=reg(a.slice(-n)),fr=reg(r.slice(-n)),H=12,pa=[],pr=[],lab=[];
+[y,m]=all[all.length-1].split("-").map(Number);for(let i=1;i<=H;i++){if(++m>12){m=1;y++}lab.push(y+"-"+p2(m));pa.push(Math.max(0,fa.a+fa.b*(n-1+i)));pr.push(Math.max(0,fr.a+fr.b*(n-1+i)))}
+const nl=Array(H).fill(null),pl=Array(all.length).fill(null);
+mk("f1",{type:"line",data:{labels:all.concat(lab),datasets:[{label:"Payable (actual)",data:a.concat(nl),borderColor:"#dc2626"},{label:"Receivable (actual)",data:r.concat(nl),borderColor:"#16a34a"},{label:"Payable (forecast)",data:pl.concat(pa),borderColor:"#dc2626",borderDash:[6,4]},{label:"Receivable (forecast)",data:pl.concat(pr),borderColor:"#16a34a",borderDash:[6,4]}]},options:O});
+const sd=Math.sqrt(fa.sd**2+fr.sd**2),s=(x,k)=>x.slice(0,k).reduce((t,z)=>t+z,0);
+$("ft").innerHTML="<table><tr><th>Horizon</th><th class='n'>Payable</th><th class='n'>Receivable</th><th class='n'>Net</th><th class='n'>Net range (80%)</th></tr>"+[["Next quarter",3],["Next half-year",6],["Next 12 months",12]].map(([l,k])=>{const nt=s(pr,k)-s(pa,k),bd=1.28*sd*Math.sqrt(k);return`<tr><td>${l}</td><td class='n'>${inr(s(pa,k))}</td><td class='n'>${inr(s(pr,k))}</td><td class='n'>${inr(nt)}</td><td class='n'>${inr(nt-bd)} to ${inr(nt+bd)}</td></tr>`}).join("")+"</table>";
+$("fn").textContent="Method: straight-line trend over the last "+n+" months of invoice values, with an 80% range from historical scatter. It does not know about seasonality, new contracts or one-off events, so treat it as a guide."}
+// RFQ
+$("rk").onclick=()=>{const co=$("rc").value.trim(),g=$("rg").value.trim().toUpperCase(),pn=$("rp").value.trim().toUpperCase(),em=$("re").value.trim().toLowerCase(),ph=$("rh").value.replace(/\D/g,"").slice(-10),am=+$("ra").value,C=[],add=(s,t,w)=>C.push([s,t,w]);
+if(!g)add("no","No GSTIN supplied",25);else{
+if(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)){add("ok","GSTIN format is correct",0);
+add(gstOk(g)?"ok":"no",gstOk(g)?"Checksum character is valid":"Checksum failed. The GSTIN is probably fake or mistyped",gstOk(g)?0:35);
+const st=g.slice(0,2);add(ST[st]?"ok":"no",ST[st]?"State code "+st+" = "+ST[st]:"State code "+st+" does not exist",ST[st]?0:25);
+const pa=g.slice(2,12),et=pa[3];add(ET[et]?"ok":"no",ET[et]?"PAN type ‘"+et+"’ = "+ET[et]:"PAN type letter is not a valid category",ET[et]?0:20);
+if(co&&et!="P"){const f=co.replace(/^(m\/s|messrs\.?|the)\s+/i,"")[0].toUpperCase();add(pa[4]==f?"ok":"wn",pa[4]==f?"PAN’s 5th letter matches the company name":"PAN’s 5th letter ("+pa[4]+") does not match the company’s first letter",pa[4]==f?0:12)}
+if(pn)add(pn==pa?"ok":"no",pn==pa?"PAN matches the PAN inside the GSTIN":"PAN does not match the GSTIN",pn==pa?0:30)}
+else add("no","GSTIN must be 15 characters in the official pattern",40);
+const same=D.filter(x=>x.gstin==g);if(same.length&&co&&!same.some(x=>x.company.toLowerCase()==co.toLowerCase()))add("no","This GSTIN is already in your ledger under a different name ("+same[0].company+")",30)}
+if(co){const bc=D.filter(x=>x.company.toLowerCase()==co.toLowerCase());if(bc.length){add("ok","Known to you: "+bc.length+" invoices on record",-10);if(g&&bc.some(x=>x.gstin!=g))add("no","Your records show a different GSTIN for this company",30);
+if(am>0){const av=sm(bc,tot)/bc.length;add(am>2*av?"wn":"ok",am>2*av?"Quote is more than 2× their usual invoice value ("+inr(av)+")":"Quote is in line with past invoices",am>2*av?12:0)}}else{add("wn","New vendor: no history in your ledger",8);if(am>=50000)add("wn","High-value quote from an unknown vendor: avoid advance payment until verified",10)}}
+if(em){const dm=em.split("@")[1]||"";if(!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(em))add("no","Email address is malformed",15);else if(/^(gmail|yahoo|outlook|hotmail|rediffmail|proton|protonmail)\./.test(dm))add("wn","Free email domain (not a company domain)",10);else add("ok","Company email domain",0)}else add("wn","No email supplied",5);
+if(ph){const v=/^[6-9]\d{9}$/.test(ph);add(v?"ok":"wn",v?"Phone looks like a valid Indian mobile number":"Phone number does not look valid",v?0:8)}
+const sc=Math.max(0,Math.min(100,sm(C,c=>c[2]))),v=sc<15?["Low risk","ok"]:sc<40?["Medium risk: verify before dealing","wn"]:["High risk: do not proceed without verification","no"];
+$("ro").innerHTML=`<div class="rec"><b>Risk score ${sc}/100</b> <span class="b ${v[1]}">${v[0]}</span></div>`+C.map(c=>`<div class="rec"><span class="b ${c[0]}">${c[0]=="ok"?"Pass":c[0]=="wn"?"Warning":"Fail"}</span> ${c[1]}</div>`).join("")};
+// PO
+let PI=[["",1,0,18]];
+function poR(){$("vl").innerHTML=[...new Set(D.filter(x=>x.type=="AP").map(x=>x.company))].map(c=>`<option value="${c}">`).join("");if(!$("on").value)$("on").value="PO-"+TD.replace(/-/g,"")+"-"+Math.floor(Math.random()*900+100);if(!$("od").value)$("od").value=TD;
+$("oi").innerHTML="<tr><th>Description</th><th>Qty</th><th>Rate</th><th>GST %</th><th></th></tr>"+PI.map((r,i)=>`<tr>${r.map((v,j)=>`<td><input data-i="${i}" data-j="${j}" value="${v}" ${j?'type="number"':""}></td>`).join("")}<td><button class="g" data-x="${i}">✕</button></td></tr>`).join("");po()}
+function po(){let s=0,g=0;const rows=PI.map(r=>{const b=r[1]*r[2],t=b*r[3]/100;s+=b;g+=t;return`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${inr(r[2])}</td><td>${r[3]}%</td><td>${inr(b+t)}</td></tr>`}).join("");
+$("po").innerHTML=`<h2>PURCHASE ORDER</h2><p><b>${$("oc").value}</b><br>PO No: ${$("on").value} | Date: ${$("od").value}</p><p><b>Vendor:</b> ${$("ov").value}<br>GSTIN: ${$("og").value.toUpperCase()}</p><table><tr><th>Description</th><th>Qty</th><th>Rate</th><th>GST</th><th>Amount</th></tr>${rows}<tr><td colspan="4"><b>Taxable value</b></td><td>${inr(s)}</td></tr><tr><td colspan="4"><b>GST</b></td><td>${inr(g)}</td></tr><tr><td colspan="4"><b>Total</b></td><td><b>${inr(s+g)}</b></td></tr></table><p>${$("ot").value}</p><p><br>Authorised signatory: ____________________</p>`;return s}
+$("oi").oninput=e=>{const d=e.target.dataset;if(d.i!=null){PI[d.i][d.j]=d.j==0?e.target.value:+e.target.value;po()}};
+$("oi").onclick=e=>{const x=e.target.dataset.x;if(x!=null){PI.splice(x,1);poR()}};$("oa").onclick=()=>{PI.push(["",1,0,18]);poR()};
+["on","od","ov","og","oc","ot"].forEach(i=>$(i).oninput=po);
+$("opr").onclick=()=>{document.body.classList.add("pp");window.print();document.body.classList.remove("pp")};
+$("osv").onclick=()=>{const s=po(),x={type:"AP",no:$("on").value,date:$("od").value,due:new Date(new Date($("od").value).getTime()+30*864e5).toISOString().slice(0,10),company:$("ov").value,gstin:$("og").value.toUpperCase(),base:s,rate:PI[0]?PI[0][3]:18,paid:false};
+if(!x.company||!(s>0))return alert("Enter the vendor and at least one priced line.");x.id=key(x);if(D.some(y=>y.id==x.id))return alert("Already recorded.");D.push(x);save();alert("Recorded as a payable (GST at the first line’s rate). Edit in the ledger if lines use different rates.")};
+// data
+$("smp").onclick=()=>{let sd=7;const rnd=()=>(sd=(sd*16807)%2147483647)/2147483647;
+const AP=[["Sri Lakshmi Steels Pvt Ltd","36","AABCS1234F"],["Deccan Packaging Pvt Ltd","36","AAACD2345G"],["Bharat Logistics Ltd","27","ABCCB3456H"],["Nova Electricals Pvt Ltd","29","AAECN4567J"],["Zenith Stationers LLP","33","AAFFZ5678K"]],
+AR=[["Orion Retail Pvt Ltd","36","AABCO6789L"],["Pinnacle Hospitals Ltd","07","AAACP7890M"],["Kiran Constructions Pvt Ltd","27","AAGCK8901N"],["Metro Foods Pvt Ltd","29","AABCM9012P"],["Vertex Software LLP","36","AAJFV0123Q"]];
+const now=new Date();let n=0;D=D.filter(x=>!x.sample);
+for(let i=17;i>=0;i--)for(const [t,L] of [["AP",AP],["AR",AR]])for(let k=0;k<2;k++){const c=L[Math.floor(rnd()*5)],d=new Date(now.getFullYear(),now.getMonth()-i,1+Math.floor(rnd()*26)),du=new Date(d.getTime()+(t=="AP"?30:45)*864e5),base=Math.round((150000+rnd()*250000)*(1+(17-i)*(t=="AR"?.035:.02))),dd=du.toISOString().slice(0,10),x={type:t,no:(t=="AP"?"PI/":"INV/")+String(++n).padStart(4,"0"),date:d.toISOString().slice(0,10),due:dd,company:c[0],gstin:gen(c[1],c[2]),base,rate:[5,12,18,18][Math.floor(rnd()*4)],paid:dd<TD&&rnd()>.12,sample:1};x.id=key(x);D.push(x)}
+save();dash()};
+$("clr").onclick=()=>{if(confirm("Delete all invoices?")){D=[];save();dash()}};
+$("xl").onclick=()=>{const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Unique ID","Type","Invoice no","Invoice date","Due date","Company","GSTIN","Taxable","GST rate %","GST","Total","Settled"]].concat(D.map(x=>[x.id,x.type,x.no,x.date,x.due,x.company,x.gstin,x.base,x.rate,gstAmt(x),tot(x),x.paid?"Yes":"No"]))),"Ledger");
+const G={};D.forEach(x=>{const k=per(x.date,"q");G[k]=G[k]||[0,0];G[k][x.type=="AP"?0:1]+=tot(x)});XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Quarter","Payable","Receivable","Net"]].concat(Object.keys(G).sort().map(k=>[k,G[k][0],G[k][1],G[k][1]-G[k][0]]))),"Quarterly");XLSX.writeFile(wb,"ap_ar_ledger.xlsx")};
+tab(0);
+</script></body></html>
